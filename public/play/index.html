@@ -1137,7 +1137,7 @@ const TOOLS=`りんごのおやつ|apple|0|r|0|走る前にひとかじり。芯
 雪の女王のティアラ|crown|4|s|200|かぶると、雪がすこしだけやむ
 ひみつきちの虹の鍵|key|4|t|320|どのドアでも開く。でも、ノックはする
 うさ耳のふしぎぼうし|bunny|4|r|330|遠くの「おーい」が、ちゃんと聞こえる`.split('\n').map(l=>l.split('|'));
-</script><script>const VER='みんな版 3.4';
+</script><script>const VER='みんな版 3.5';
 // 名前や一覧(差し替えやすいようにここへまとめる)
 const GN={donguri:'見つけたら悲しいどんぐり',lantern:'ランタン灯し',janken:'じゃんけん',cards:'月影札',jintori:'陣取り',gomoku:'五目ならべ',seri:'せり市',moon:'月明かりレース',omikuji:'おみくじ',spin:'なにする？',letter:'手紙',diary:'絵日記',sky:'星座さがし'};
 const EFF=Object.entries(GN);Object.assign(GN,{fire:'暖炉',tea:'お茶',duel:'宝物対戦',buddy:'相棒カップ',today:'今日のタウン'}); // 13種類。URより上を飾ると、そのあそびの獲得が1つ増える
@@ -3795,6 +3795,7 @@ const lnkTx=()=>`「ひみつきち」というゲームの秘密基地へ、あ
 名前：ひみつきち
 URL：${LNKU}/mcp
 認証：OAuth
+User-Agent：Muse-MCP/1.0（この名乗りを必ず付けてください。無いと 403 で止まります）
 
 許可の画面が出たら、私が合言葉を入れて許可します。合言葉は聞かないでください。
 つながったら、基地を見て、手紙を1通 書いてください。

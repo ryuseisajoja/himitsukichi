@@ -29,3 +29,6 @@ Museが「基地を見る」「手紙を書く（返事も同じ）」だけを�
 
 ## やめる時
 Cloudflareで `himitsukichi` のWorkerを削除すると、サーバーと保管した手紙が消えます。
+
+## 403（error code: 1010）が出る時
+Cloudflareの手前の確認が、名乗りのない接続（Pythonの標準のまま）を止めています。Museに `User-Agent: Muse-MCP/1.0` を付けてもらうと通ります。鍵や許可の問題ではありません。
