@@ -1,6 +1,8 @@
 // ひみつきち ⇄ Muse の接続口（準備版）
 // できるのは「基地を見る」「手紙を書く（返事もこれ）」「姿を決める」「ガチャの案を送る（どちらも持ち主が頼んだ時だけ）」。★や宝物を動かす道具は、はじめから存在しない。
 import { DurableObject } from 'cloudflare:workers';
+import { plaza } from './plaza.js';
+export { Plaza } from './plaza.js';
 
 const AB = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', MIN = 6e4, DAY = 864e5;
 const rnd = n => { let s = ''; while (s.length < n) for (const x of crypto.getRandomValues(new Uint8Array(n * 2))) if (x < 248 && s.length < n) s += AB[x % 31]; return s };
@@ -104,6 +106,7 @@ const RK = /^[A-HJKMNP-Z2-9]{6}$/;
 export default {
   async fetch(q, env) {
     const u = new URL(q.url), P = u.pathname.replace(/\/$/, '') || '/', O = u.origin, room = k => env.ROOM.get(env.ROOM.idFromName(k)), bt = (q.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    if (P.startsWith('/plaza/')) return plaza(q, env, u); // 友だちの広場（Museの口とは べつ）
     if (q.method === 'OPTIONS') return J(null, 204);
     const mx = P === '/mcp' ? 12e5 : 2e4; if (+q.headers.get('content-length') > mx) return J({ error: 'too_large' }, 413);
     const body = async () => { try { const t = await q.text(); if (t.length > mx) return {}; return (q.headers.get('content-type') || '').includes('json') ? JSON.parse(t) || {} : Object.fromEntries(new URLSearchParams(t)) } catch { return {} } };
