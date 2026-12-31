@@ -76,6 +76,16 @@ export class Plaza extends DurableObject {
   async rget(id) { const R = await this.rall(), L = [...R].sort((a, b) => b[1].p - a[1].p || (a[0] < b[0] ? -1 : 1)); let k = 0, l = -1; L.forEach((x, i) => { if (x[1].p !== l) { k = i + 1; l = x[1].p } x[2] = k }); const me = L.find(x => x[0] === id); return { n: L.length, me: me?.[2] || 0, L: L.slice(0, 30).map(([i, v, r]) => ({ id: i, r, n: v.rp >= 3 ? '（確認中の名前）' : v.n, t: v.rp >= 3 ? '' : v.t, m: v.m, p: v.p })) } }
   async rrep(id, who) { const R = await this.rall(), v = R.get(id); if (!v) return; const k = 'rp:' + id + ':' + who; if (await this.ctx.storage.get(k)) return; await this.ctx.storage.put(k, 1); v.rp = (v.rp || 0) + 1; await this.ctx.storage.put('r:' + id, v) }
 
+  // ==== かげ対戦: 置いていくのは 宝物の番号・キャラの形・灯りの段だけ。名前は うけとらない。30日で消える ====
+  async gput(id, v) { const S = this.ctx.storage, o = await S.get('g:' + id), n = Date.now(); if (!o) { const L = await S.list({ prefix: 'g:' }); let k = L.size; for (const [q, x] of L) if (n - x.t > 30 * DAY || k > 400) { await S.delete(q); await S.delete('s:' + q.slice(2)); k-- } } await S.put('g:' + id, { ...v, t: n, h: o?.h || crypto.randomUUID().slice(0, 13) }); await this.touch() }
+  async gdel(id) { await this.ctx.storage.delete(['g:' + id, 's:' + id]) }
+  async gget(id, k) { const n = Date.now(), L = [...await this.ctx.storage.list({ prefix: 'g:' })].filter(([q, v]) => q !== 'g:' + id && n - v.t < 30 * DAY).map(x => x[1]), o = []; while (L.length && o.length < k) { const v = L.splice(Math.floor(Math.random() * L.length), 1)[0]; o.push({ h: v.h, c: v.c, r: v.r }) } return o }
+  async gres(h, w) { const S = this.ctx.storage; for (const [k, v] of await S.list({ prefix: 'g:' })) if (v.h === h) { const q = 's:' + k.slice(2), d = jday(), o = await S.get(q) || { w: 0, l: 0 }; if (o.d !== d) { o.d = d; o.n = 0 } if (o.n >= 30) return; o.n++; o[w ? 'w' : 'l']++; return S.put(q, o) } }
+  async gsum(id) { const k = 's:' + id, o = await this.ctx.storage.get(k); if (!o || !(o.w + o.l)) return { w: 0, l: 0 }; await this.ctx.storage.put(k, { ...o, w: 0, l: 0 }); return { w: o.w, l: o.l } }
+  // ==== 何日目に 来てくれたか: 日づけごとの 人数だけ ====
+  async cadd(a) { const k = 'c:' + jday(), o = await this.ctx.storage.get(k) || {}; o[a] = (o[a] || 0) + 1; await this.ctx.storage.put(k, o); await this.touch() }
+  async csee() { const o = {}; for (const [k, v] of await this.ctx.storage.list({ prefix: 'c:', reverse: true, limit: 60 })) o[k.slice(2)] = v; return o }
+
   async webSocketClose(w) { try { w.close() } catch { } }
   async webSocketError() { }
 }
@@ -107,6 +117,18 @@ export async function plaza(q, env, u) {
     if (!RID.test(b.r || '') || !['get', 'name', 'pt', 'claim'].includes(b.op)) return J({ error: 'bad' }, 400);
     if (b.op === 'name' && !await at('tn:' + h).pass(12, 864e5)) return J({ error: 'busy' }, 429); // 同じ所から チームを 大量に つくれない
     const o = await at('room:' + b.r).team({ op: b.op, s: String(b.s ?? ''), n: b.n, t: b.t, p: b.p }); return J(o, o.error ? 400 : 200);
+  }
+  if ((u.pathname === '/plaza/kage' || u.pathname === '/plaza/day') && q.method === 'POST') {
+    let b; try { const t = await q.text(); if (t.length > 900) return J({ error: 'too_large' }, 413); b = JSON.parse(t) } catch { return J({ error: 'bad' }, 400) }
+    if (u.pathname === '/plaza/day') { if (b.see) return J({ d: jday(), c: await at('days').csee() }); const a = Math.floor(+b.a); if (!(a >= 0 && a <= 400)) return J({ error: 'bad' }, 400); if (!await at('dy:' + h).pass(12, 864e5)) return J({ error: 'busy' }, 429); await at('days').cadd(a); return J({ ok: 1 }) }
+    if (!await at('kg:' + h).pass(120, 6e5)) return J({ error: 'busy' }, 429); const id = String(b.i || ''), z = +b.z, old = b.o === null || b.o === undefined ? z : +b.o, G = x => at('kage:' + x);
+    if (!/^[0-9a-f]{24}$/.test(id) || ![z, old].every(x => Number.isInteger(x) && x >= 0 && x <= 7)) return J({ error: 'bad' }, 400);
+    if (b.op === 'del') { await G(old).gdel(id); return J({ ok: 1 }) }
+    if (b.op === 'res') { if (!/^[0-9a-f-]{13}$/.test(b.h || '')) return J({ error: 'bad' }, 400); await G(z).gres(b.h, !!b.w); return J({ ok: 1 }) }
+    if (b.op !== 'go') return J({ error: 'bad' }, 400);
+    const s = await G(old).gsum(id); if (old !== z) await G(old).gdel(id);
+    if (b.c) { const r = b.r && typeof b.r === 'object' && !Array.isArray(b.r) ? Object.entries(b.r).filter(([k, v]) => /^[a-z][a-z0-9]{0,2}$/.test(k) && Number.isInteger(v) && v >= 0 && v < 100).slice(0, 24) : []; if (!/^\d{1,4}\.\d{1,2}\.9(-\d{1,4}\.\d{1,2}){2}$/.test(b.c)) return J({ error: 'bad' }, 400); await G(z).gput(id, { c: b.c, r: Object.fromEntries(r) }) }
+    const L = []; for (const x of [z, z - 1, z + 1]) if (x >= 0 && x <= 7 && L.length < 3) for (const v of await G(x).gget(id, 6)) L.push({ ...v, z: x }); return J({ L, s });
   }
   if (u.pathname === '/plaza/room' && q.method === 'GET') {
     const r = u.searchParams.get('r') || ''; if (!RID.test(r)) return J({ error: 'bad' }, 400);
