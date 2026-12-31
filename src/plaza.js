@@ -20,6 +20,7 @@ export class Plaza extends DurableObject {
   // ---- 部屋 ----
   async fetch(q) {
     if (q.headers.get('upgrade') !== 'websocket') return new Response(null, { status: 426 });
+    if (new URL(q.url).pathname === '/plaza/match') { if (this.ctx.getWebSockets().length >= 400) return new Response(null, { status: 503 }); const [a, b] = Object.values(new WebSocketPair()); this.ctx.acceptWebSocket(b); b.serializeAttachment({ mt: 1, t: 0, n: 0 }); await this.touch(); return new Response(null, { status: 101, webSocket: a }) }
     if (this.ctx.getWebSockets().length >= MAXWS) return new Response(null, { status: 503 });
     const [a, b] = Object.values(new WebSocketPair()); this.ctx.acceptWebSocket(b); await this.touch();
     const A = await this.all(), P = []; for (const k in A) if (PIC.test(k)) { P.push([k, A[k]]); delete A[k] } b.send(JSON.stringify({ all: A })); for (const [p, v] of P) b.send(JSON.stringify({ p, v })); return new Response(null, { status: 101, webSocket: a });
@@ -29,7 +30,7 @@ export class Plaza extends DurableObject {
   async webSocketMessage(w, m) {
     if (typeof m !== 'string' || m.length > MAXPIC + 2000) return w.close(1009, 'too large');
     let a; try { a = JSON.parse(m) } catch { return w.close(1007, 'bad') }
-    const c = w.deserializeAttachment() || { t: 0, n: 0 }, s = Math.floor(Date.now() / 1e4); if (c.t !== s) { c.t = s; c.n = 0 } c.n++; w.serializeAttachment(c); if (c.n > 160) return w.close(1008, 'too fast');
+    const c = w.deserializeAttachment() || { t: 0, n: 0 }, s = Math.floor(Date.now() / 1e4); if (c.t !== s) { c.t = s; c.n = 0 } c.n++; w.serializeAttachment(c); if (c.n > (c.mt ? 40 : 160)) return w.close(1008, 'too fast'); if (c.mt) return this.mt(w, a, c);
     const re = (o) => { try { w.send(JSON.stringify({ i: a.i, ...o })) } catch { } }, S = this.ctx.storage, k = 'd:' + a.p;
     if (!PATH.test(a.p || '')) return re({ e: 'invalid_argument' });
     if (a.o === 'lock') { const n = Date.now(), l = this.L[a.p]; if (l && l.e > n && l.h !== a.h) return re({ r: false }); this.L[a.p] = { h: String(a.h).slice(0, 60), e: n + Math.min(3e4, Math.max(0, +a.ms || 0)) }; return re({ r: true }) }
@@ -86,14 +87,41 @@ export class Plaza extends DurableObject {
   async cadd(a) { const k = 'c:' + jday(), o = await this.ctx.storage.get(k) || {}; o[a] = (o[a] || 0) + 1; await this.ctx.storage.put(k, o); await this.touch() }
   async csee() { const o = {}; for (const [k, v] of await this.ctx.storage.list({ prefix: 'c:', reverse: true, limit: 60 })) o[k.slice(2)] = v; return o }
 
-  async webSocketClose(w) { try { w.close() } catch { } }
-  async webSocketError() { }
+  // ==== オンライン対戦: 知らない人どうしを 1対1で つなぐ。手は 両方 そろってから 同時に わたす。言葉は 決まった4つの番号だけ ====
+  mto(w, o) { try { w.send(JSON.stringify(o)) } catch { } }
+  mfoe(c, w) { for (const x of this.ctx.getWebSockets()) { const d = x.deserializeAttachment(); if (x !== w && d?.g === c.g) return x } return null }
+  mnum() { let n = 0; for (const x of this.ctx.getWebSockets()) { const d = x.deserializeAttachment(); if (d?.g || d?.w) n++ } return n }
+  async mt(w, a, c) {
+    const S = this.ctx.storage, now = Date.now();
+    if (a.t === 'n') return this.mto(w, { t: 'n', n: this.mnum() });
+    if (a.t === 'in' && !c.g) {
+      const r = a.r && typeof a.r === 'object' && !Array.isArray(a.r) ? Object.fromEntries(Object.entries(a.r).filter(([k, v]) => /^[a-z][a-z0-9]{0,2}$/.test(k) && Number.isInteger(v) && v >= 0 && v < 100).slice(0, 24)) : {};
+      if (!TEAM.test(a.c || '') || !/^[0-9a-f]{24}$/.test(a.i || '') || !(Number.isInteger(a.l) && a.l >= 0 && a.l < 6) || !(Number.isInteger(a.z) && a.z >= 0 && a.z < 8)) return w.close(1008, 'bad');
+      Object.assign(c, { w: 1, c: a.c, i: a.i, l: a.l, z: a.z, r }); let best = null, bd = null;
+      for (const x of this.ctx.getWebSockets()) { const d = x.deserializeAttachment(); if (x === w || !d?.w || d.g || d.l !== c.l || d.i === c.i) continue; if (!bd || Math.abs(d.z - c.z) < Math.abs(bd.z - c.z)) { best = x; bd = d } }
+      if (!best) { w.serializeAttachment(c); return this.mto(w, { t: 'n', n: this.mnum() }) }
+      const g = crypto.randomUUID(); Object.assign(c, { w: 0, g, s: 'B' }); Object.assign(bd, { w: 0, g, s: 'A' }); w.serializeAttachment(c); best.serializeAttachment(bd); await S.put('o:' + g, { n: 1, m: {}, t: now, x: { A: 0, B: 0 } });
+      this.mto(best, { t: 'go', g, s: 'A', A: bd.c, B: c.c, r: c.r, z: c.z }); return this.mto(w, { t: 'go', g, s: 'B', A: bd.c, B: c.c, r: bd.r, z: bd.z });
+    }
+    if (!c.g) return; const f = this.mfoe(c, w), o = c.s === 'A' ? 'B' : 'A';
+    if (a.t === 's' && Number.isInteger(a.k) && a.k >= 0 && a.k < 4) return f && this.mto(f, { t: 's', k: a.k });
+    if (a.t === 'end') { await S.delete('o:' + c.g); c.g = null; w.serializeAttachment(c); return }
+    const q = await S.get('o:' + c.g); if (!q || a.n !== q.n) return;
+    if (a.t === 'm' && /^(a|g|s[0-2]?|c[0-2])$/.test(a.v || '') && !q.m[c.s]) { q.m[c.s] = a.v; q.x[c.s] = 0 }
+    // 相手が 70秒 えらばない時は「たたかう」。3回 つづいたら いなくなった あつかい
+    else if (a.t === 'late' && q.m[c.s] && !q.m[o] && now - q.t > 68e3) { q.m[o] = 'a'; if (++q.x[o] >= 3) { await S.delete('o:' + c.g); c.g = null; w.serializeAttachment(c); if (f) f.close(1000, 'late'); return this.mto(w, { t: 'bye' }) } }
+    else return;
+    if (q.m.A && q.m.B) { const z = { t: 'r', n: q.n, A: q.m.A, B: q.m.B }; q.n++; q.m = {}; q.t = now; await S.put('o:' + c.g, q); this.mto(w, z); if (f) this.mto(f, z) } else { await S.put('o:' + c.g, q); if (f) this.mto(f, { t: 'ok', n: q.n }) }
+  }
+  async webSocketClose(w) { const c = w.deserializeAttachment(); if (c?.mt && c.g) { const f = this.mfoe(c, w), g = c.g; w.serializeAttachment({ mt: 1, t: 0, n: 0 }); await this.ctx.storage.delete('o:' + g); if (f) { const d = f.deserializeAttachment(); d.g = null; f.serializeAttachment(d); this.mto(f, { t: 'bye' }) } } try { w.close() } catch { } }
+  async webSocketError(w) { return this.webSocketClose(w) }
 }
 
 // 日付と週（日本時間・月曜はじまり）
 const jday = (t = Date.now()) => Math.floor((t + 324e5) / DAY), jweek = d => Math.floor((d + 3) / 7), MP = { 2: 100, 3: 150, 4: 200 };
 const prize = (r, p) => p < 10 ? 0 : p >= 100 && r === 1 ? 300 : p >= 100 && r === 2 ? 200 : p >= 100 && r === 3 ? 150 : p >= 100 && r && r <= 10 ? 100 : p >= 100 && r && r <= 50 ? 50 : 20;
 // 全国に見える名前なので、連絡先・リンク・数字の並び・きつい言葉は 通さない
+const TEAM = /^f?\d{1,4}\.(\d|10)\.9(-\d{1,4}\.(\d|10)){2}$/;
 const NG = /死|殺|ころす|しね|氏ね|自殺|レイプ|強姦|ちんこ|ちんぽ|まんこ|セックス|せっくす|おっぱい|エロ|売春|援交|薬物|大麻|覚醒剤|キチガイ|きちがい|ガイジ|在日|チョン|土人|障害者|ブス|くたばれ|ナチ|ヒトラー|fuck|shit|bitch|nigg|penis|porn|sex|rape|nazi/i;
 const tname = s => { const v = String(s ?? '').normalize('NFKC').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim(), c = v.replace(/[\s・.\-_ー~*]/g, ''); return !v || [...v].length > 10 || !/[\p{L}\p{N}]/u.test(v) || NG.test(v) || NG.test(c) || /\d{5}|@|https?|www|\.(com|jp|net|org|me|io)|line|insta|twitter|discord|丁目|番地|高校|中学|小学|大学/i.test(v) ? '' : v };
 
@@ -130,6 +158,7 @@ export async function plaza(q, env, u) {
     if (b.c) { const r = b.r && typeof b.r === 'object' && !Array.isArray(b.r) ? Object.entries(b.r).filter(([k, v]) => /^[a-z][a-z0-9]{0,2}$/.test(k) && Number.isInteger(v) && v >= 0 && v < 100).slice(0, 24) : []; if (!/^\d{1,4}\.\d{1,2}\.9(-\d{1,4}\.\d{1,2}){2}$/.test(b.c)) return J({ error: 'bad' }, 400); await G(z).gput(id, { c: b.c, r: Object.fromEntries(r) }) }
     const L = []; for (const x of [z, z - 1, z + 1]) if (x >= 0 && x <= 7 && L.length < 3) for (const v of await G(x).gget(id, 6)) L.push({ ...v, z: x }); return J({ L, s });
   }
+  if (u.pathname === '/plaza/match' && q.method === 'GET') { if (!await at('mt:' + h).pass(60, 6e5)) return J({ error: 'busy' }, 429); return at('match').fetch(q) }
   if (u.pathname === '/plaza/room' && q.method === 'GET') {
     const r = u.searchParams.get('r') || ''; if (!RID.test(r)) return J({ error: 'bad' }, 400);
     if (!await at('ws:' + h).pass(120, 6e5)) return J({ error: 'busy' }, 429);
