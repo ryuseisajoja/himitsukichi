@@ -53,18 +53,18 @@ export class Plaza extends DurableObject {
       if (t && t.ch === d && (t.x || 0) >= 3) return { error: 'day' };
       t = { id: t?.id || crypto.randomUUID().slice(0, 13), n, t: c, ch: d, x: t?.ch === d ? (t.x || 0) + 1 : 1 }; await S.put('team', t); const v = { n, t: c }; await S.put('d:shared/team', v); this.tell('shared/team', v);
     }
-    if (!t) return { m, w };
+    if (!t) return { m, w }; const who = String((await S.get('d:shared/seats'))?.[o.s]?.d || o.s).slice(0, 40);
     if (o.op === 'pt' && /^[0-3]$/.test(o.s) && await S.get('d:players/' + o.s)) {
-      const k = 'pt:' + w, a = await S.get(k) || {}, q = a[o.s] ||= {}, p = Math.max(0, Math.min(50, Math.floor(+o.p) || 0)); if (p > (q[d] || 0)) { q[d] = p; await S.put(k, a); await S.delete('pt:' + (w - 3)) }
+      const k = 'pt:' + w, a = await S.get(k) || {}; if (a[o.s] && !a[who] && who !== o.s) { a[who] = a[o.s]; delete a[o.s] } const full = !a[who] && Object.keys(a).length >= 6, q = full ? {} : a[who] ||= {}, p = Math.max(0, Math.min(50, Math.floor(+o.p) || 0)); if (!full && p > (q[d] || 0)) { q[d] = p; await S.put(k, a); await S.delete('pt:' + (w - 3)) }
     }
     const p = await this.pts(w), sig = [w, t.n, t.t, m, p].join('|'); if (p && sig !== await S.get('sig')) { await S.put('sig', sig); await rk(w).rset(t.id, { n: t.n, t: t.t, m, p }) }
     const L = await S.get('cl') || {}, out = { id: t.id, n: t.n, t: t.t, m, p, w };
-    // ごほうび: 先週の順位と、人数。席ごとに 1回だけ
+    // ごほうび: 先週の順位と、人数。人ごとに 1回だけ（席が 入れかわっても、新しい人は もらえる）
     if (/^[0-3]$/.test(o.s)) {
-      const lw = w - 1, lk = 'w' + lw + ':' + o.s, lp = await this.pts(lw), mine = Object.values((await S.get('pt:' + lw) || {})[o.s] || {}).some(x => x > 0);
+      const lw = w - 1, lk = 'w' + lw + ':' + who, lp = await this.pts(lw), mine = Object.values((await S.get('pt:' + lw) || {})[who] || {}).some(x => x > 0);
       let gw = 0, lr = 0; if (lp && mine && !L[lk]) { lr = (await rk(lw).rget(t.id)).me || 0; gw = prize(lr, lp) }
-      const mg = [2, 3, 4].filter(x => m >= x && !L['m' + x + ':' + o.s]), gm = mg.reduce((a, x) => a + MP[x], 0);
-      if (o.op === 'claim') { if (gw) L[lk] = 1; for (const x of mg) L['m' + x + ':' + o.s] = 1; for (const k in L) if (k[0] === 'w' && +k.slice(1).split(':')[0] < w - 5) delete L[k]; await S.put('cl', L); out.got = { gw, gm, lr, mg } } else out.gift = { gw, gm, lr, mg };
+      const mg = [2, 3, 4].filter(x => m >= x && !L['m' + x + ':' + who]), gm = mg.reduce((a, x) => a + MP[x], 0);
+      if (o.op === 'claim') { if (gw) L[lk] = 1; for (const x of mg) L['m' + x + ':' + who] = 1; for (const k in L) if (k[0] === 'w' && +k.slice(1).split(':')[0] < w - 5) delete L[k]; await S.put('cl', L); out.got = { gw, gm, lr, mg } } else out.gift = { gw, gm, lr, mg };
     }
     return out;
   }
@@ -79,7 +79,7 @@ export class Plaza extends DurableObject {
 }
 
 // 日付と週（日本時間・月曜はじまり）
-const jday = (t = Date.now()) => Math.floor((t + 324e5) / DAY), jweek = d => Math.floor((d + 3) / 7), MP = { 2: 30, 3: 50, 4: 100 };
+const jday = (t = Date.now()) => Math.floor((t + 324e5) / DAY), jweek = d => Math.floor((d + 3) / 7), MP = { 2: 100, 3: 150, 4: 200 };
 const prize = (r, p) => p < 10 ? 0 : p >= 100 && r === 1 ? 300 : p >= 100 && r === 2 ? 200 : p >= 100 && r === 3 ? 150 : p >= 100 && r && r <= 10 ? 100 : p >= 100 && r && r <= 50 ? 50 : 20;
 // 全国に見える名前なので、連絡先・リンク・数字の並び・きつい言葉は 通さない
 const NG = /死|殺|ころす|しね|氏ね|自殺|レイプ|強姦|ちんこ|ちんぽ|まんこ|セックス|せっくす|おっぱい|エロ|売春|援交|薬物|大麻|覚醒剤|キチガイ|きちがい|ガイジ|在日|チョン|土人|障害者|ブス|くたばれ|ナチ|ヒトラー|fuck|shit|bitch|nigg|penis|porn|sex|rape|nazi/i;
