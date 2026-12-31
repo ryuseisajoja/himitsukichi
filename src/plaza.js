@@ -55,10 +55,12 @@ export class Plaza extends DurableObject {
     }
     if (!t) return { m, w }; const who = String((await S.get('d:shared/seats'))?.[o.s]?.d || o.s).slice(0, 40);
     if (o.op === 'pt' && /^[0-3]$/.test(o.s) && await S.get('d:players/' + o.s)) {
-      const k = 'pt:' + w, a = await S.get(k) || {}; if (a[o.s] && !a[who] && who !== o.s) { a[who] = a[o.s]; delete a[o.s] } const full = !a[who] && Object.keys(a).length >= 6, q = full ? {} : a[who] ||= {}, p = Math.max(0, Math.min(50, Math.floor(+o.p) || 0)); if (!full && p > (q[d] || 0)) { q[d] = p; await S.put(k, a); await S.delete('pt:' + (w - 3)) }
+      const k = 'pt:' + w, a = await S.get(k) || {}; if (a[o.s] && !a[who] && who !== o.s) { a[who] = a[o.s]; delete a[o.s] } const full = !a[who] && Object.keys(a).length >= 6, q = full ? {} : a[who] ||= {}, g = await S.get('pg') || {}, l = g[who]?.d === d ? g[who] : { d, t: Date.now() - 18e5, p: 0 },
+        // 1回の遊びには 時間が かかるので、すぎた時間より 速くは ふえない（30秒で 5点まで）
+        cap = l.p + 5 + Math.floor((Date.now() - l.t) / 3e4) * 5, p = Math.max(0, Math.min(50, cap, Math.floor(+o.p) || 0)); if (p > l.p) { g[who] = { d, t: Date.now(), p }; for (const x in g) if (g[x].d !== d) delete g[x]; await S.put('pg', g) } if (!full && p > (q[d] || 0)) { q[d] = p; await S.put(k, a); await S.delete('pt:' + (w - 3)) }
     }
     const p = await this.pts(w), sig = [w, t.n, t.t, m, p].join('|'); if (p && sig !== await S.get('sig')) { await S.put('sig', sig); await rk(w).rset(t.id, { n: t.n, t: t.t, m, p }) }
-    const L = await S.get('cl') || {}, out = { id: t.id, n: t.n, t: t.t, m, p, w };
+    const L = await S.get('cl') || {}, out = { id: t.id, n: t.n, t: t.t, m, p, w, mp: ((await S.get('pt:' + w) || {})[who] || {})[d] || 0 };
     // ごほうび: 先週の順位と、人数。人ごとに 1回だけ（席が 入れかわっても、新しい人は もらえる）
     if (/^[0-3]$/.test(o.s)) {
       const lw = w - 1, lk = 'w' + lw + ':' + who, lp = await this.pts(lw), mine = Object.values((await S.get('pt:' + lw) || {})[who] || {}).some(x => x > 0);
@@ -103,6 +105,7 @@ export async function plaza(q, env, u) {
     if (b.op === 'rank') return J({ w, ...await at('rank:' + (b.last ? w - 1 : w)).rget(String(b.id || '')) });
     if (b.op === 'report') { if (!await at('rp:' + h).pass(10, 864e5)) return J({ error: 'busy' }, 429); await at('rank:' + w).rrep(String(b.id || '').slice(0, 20), h); return J({ ok: 1 }) }
     if (!RID.test(b.r || '') || !['get', 'name', 'pt', 'claim'].includes(b.op)) return J({ error: 'bad' }, 400);
+    if (b.op === 'name' && !await at('tn:' + h).pass(12, 864e5)) return J({ error: 'busy' }, 429); // 同じ所から チームを 大量に つくれない
     const o = await at('room:' + b.r).team({ op: b.op, s: String(b.s ?? ''), n: b.n, t: b.t, p: b.p }); return J(o, o.error ? 400 : 200);
   }
   if (u.pathname === '/plaza/room' && q.method === 'GET') {
