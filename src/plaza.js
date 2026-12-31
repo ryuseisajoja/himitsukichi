@@ -97,8 +97,8 @@ export class Plaza extends DurableObject {
     if (a.t === 'in' && !c.g) {
       const r = a.r && typeof a.r === 'object' && !Array.isArray(a.r) ? Object.fromEntries(Object.entries(a.r).filter(([k, v]) => /^[a-z][a-z0-9]{0,2}$/.test(k) && Number.isInteger(v) && v >= 0 && v < 100).slice(0, 24)) : {};
       if (!TEAM.test(a.c || '') || !/^[0-9a-f]{24}$/.test(a.i || '') || !(Number.isInteger(a.l) && a.l >= 0 && a.l < 6) || !(Number.isInteger(a.z) && a.z >= 0 && a.z < 8)) return w.close(1008, 'bad');
-      Object.assign(c, { w: 1, c: a.c, i: a.i, l: a.l, z: a.z, r }); let best = null, bd = null;
-      for (const x of this.ctx.getWebSockets()) { const d = x.deserializeAttachment(); if (x === w || !d?.w || d.g || d.l !== c.l || d.i === c.i) continue; if (!bd || Math.abs(d.z - c.z) < Math.abs(bd.z - c.z)) { best = x; bd = d } }
+      Object.assign(c, { w: 1, c: a.c, i: a.i, l: a.l, z: a.z, r, v: a.v === 2 ? 2 : 1 }); let best = null, bd = null;
+      for (const x of this.ctx.getWebSockets()) { const d = x.deserializeAttachment(); if (x === w || !d?.w || d.g || d.l !== c.l || d.v !== c.v || d.i === c.i) continue; if (!bd || Math.abs(d.z - c.z) < Math.abs(bd.z - c.z)) { best = x; bd = d } }
       if (!best) { w.serializeAttachment(c); return this.mto(w, { t: 'n', n: this.mnum() }) }
       const g = crypto.randomUUID(); Object.assign(c, { w: 0, g, s: 'B' }); Object.assign(bd, { w: 0, g, s: 'A' }); w.serializeAttachment(c); best.serializeAttachment(bd); await S.put('o:' + g, { n: 1, m: {}, t: now, x: { A: 0, B: 0 } });
       this.mto(best, { t: 'go', g, s: 'A', A: bd.c, B: c.c, r: c.r, z: c.z }); return this.mto(w, { t: 'go', g, s: 'B', A: bd.c, B: c.c, r: bd.r, z: bd.z });
@@ -121,7 +121,7 @@ export class Plaza extends DurableObject {
 const jday = (t = Date.now()) => Math.floor((t + 324e5) / DAY), jweek = d => Math.floor((d + 3) / 7), MP = { 2: 100, 3: 150, 4: 200 };
 const prize = (r, p) => p < 10 ? 0 : p >= 100 && r === 1 ? 300 : p >= 100 && r === 2 ? 200 : p >= 100 && r === 3 ? 150 : p >= 100 && r && r <= 10 ? 100 : p >= 100 && r && r <= 50 ? 50 : 20;
 // 全国に見える名前なので、連絡先・リンク・数字の並び・きつい言葉は 通さない
-const TEAM = /^f?\d{1,4}\.(\d|10)\.9(-\d{1,4}\.(\d|10)){2}$/;
+const TEAM = /^f?\d{1,4}\.(\d|10)\.9\d?(-\d{1,4}\.(\d|10)){2}$/;
 const NG = /死|殺|ころす|しね|氏ね|自殺|レイプ|強姦|ちんこ|ちんぽ|まんこ|セックス|せっくす|おっぱい|エロ|売春|援交|薬物|大麻|覚醒剤|キチガイ|きちがい|ガイジ|在日|チョン|土人|障害者|ブス|くたばれ|ナチ|ヒトラー|fuck|shit|bitch|nigg|penis|porn|sex|rape|nazi/i;
 const tname = s => { const v = String(s ?? '').normalize('NFKC').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim(), c = v.replace(/[\s・.\-_ー~*]/g, ''); return !v || [...v].length > 10 || !/[\p{L}\p{N}]/u.test(v) || NG.test(v) || NG.test(c) || /\d{5}|@|https?|www|\.(com|jp|net|org|me|io)|line|insta|twitter|discord|丁目|番地|高校|中学|小学|大学/i.test(v) ? '' : v };
 
@@ -155,7 +155,7 @@ export async function plaza(q, env, u) {
     if (b.op === 'res') { if (!/^[0-9a-f-]{13}$/.test(b.h || '')) return J({ error: 'bad' }, 400); await G(z).gres(b.h, !!b.w); return J({ ok: 1 }) }
     if (b.op !== 'go') return J({ error: 'bad' }, 400);
     const s = await G(old).gsum(id); if (old !== z) await G(old).gdel(id);
-    if (b.c) { const r = b.r && typeof b.r === 'object' && !Array.isArray(b.r) ? Object.entries(b.r).filter(([k, v]) => /^[a-z][a-z0-9]{0,2}$/.test(k) && Number.isInteger(v) && v >= 0 && v < 100).slice(0, 24) : []; if (!/^\d{1,4}\.\d{1,2}\.9(-\d{1,4}\.\d{1,2}){2}$/.test(b.c)) return J({ error: 'bad' }, 400); await G(z).gput(id, { c: b.c, r: Object.fromEntries(r) }) }
+    if (b.c) { const r = b.r && typeof b.r === 'object' && !Array.isArray(b.r) ? Object.entries(b.r).filter(([k, v]) => /^[a-z][a-z0-9]{0,2}$/.test(k) && Number.isInteger(v) && v >= 0 && v < 100).slice(0, 24) : []; if (!/^\d{1,4}\.\d{1,2}\.9\d?(-\d{1,4}\.\d{1,2}){2}$/.test(b.c)) return J({ error: 'bad' }, 400); await G(z).gput(id, { c: b.c, r: Object.fromEntries(r) }) }
     const L = []; for (const x of [z, z - 1, z + 1]) if (x >= 0 && x <= 7 && L.length < 3) for (const v of await G(x).gget(id, 6)) L.push({ ...v, z: x }); return J({ L, s });
   }
   if (u.pathname === '/plaza/match' && q.method === 'GET') { if (!await at('mt:' + h).pass(60, 6e5)) return J({ error: 'busy' }, 429); return at('match').fetch(q) }
