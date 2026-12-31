@@ -97,7 +97,7 @@ export class Plaza extends DurableObject {
     if (a.t === 'in' && !c.g) {
       const r = a.r && typeof a.r === 'object' && !Array.isArray(a.r) ? Object.fromEntries(Object.entries(a.r).filter(([k, v]) => /^[a-z][a-z0-9]{0,2}$/.test(k) && Number.isInteger(v) && v >= 0 && v < 100).slice(0, 24)) : {};
       if (!TEAM.test(a.c || '') || !/^[0-9a-f]{24}$/.test(a.i || '') || !(Number.isInteger(a.l) && a.l >= 0 && a.l < 6) || !(Number.isInteger(a.z) && a.z >= 0 && a.z < 8)) return w.close(1008, 'bad');
-      Object.assign(c, { w: 1, c: a.c, i: a.i, l: a.l, z: a.z, r, v: a.v === 2 ? 2 : 1 }); let best = null, bd = null;
+      Object.assign(c, { w: 1, c: a.c, i: a.i, l: a.l, z: a.z, r, v: a.v === 2 || a.v === 3 ? a.v : 1 }); let best = null, bd = null;
       for (const x of this.ctx.getWebSockets()) { const d = x.deserializeAttachment(); if (x === w || !d?.w || d.g || d.l !== c.l || d.v !== c.v || d.i === c.i) continue; if (!bd || Math.abs(d.z - c.z) < Math.abs(bd.z - c.z)) { best = x; bd = d } }
       if (!best) { w.serializeAttachment(c); return this.mto(w, { t: 'n', n: this.mnum() }) }
       const g = crypto.randomUUID(); Object.assign(c, { w: 0, g, s: 'B' }); Object.assign(bd, { w: 0, g, s: 'A' }); w.serializeAttachment(c); best.serializeAttachment(bd); await S.put('o:' + g, { n: 1, m: {}, t: now, x: { A: 0, B: 0 } });
@@ -107,7 +107,7 @@ export class Plaza extends DurableObject {
     if (a.t === 's' && Number.isInteger(a.k) && a.k >= 0 && a.k < 4) return f && this.mto(f, { t: 's', k: a.k });
     if (a.t === 'end') { await S.delete('o:' + c.g); c.g = null; w.serializeAttachment(c); return }
     const q = await S.get('o:' + c.g); if (!q || a.n !== q.n) return;
-    if (a.t === 'm' && /^(a|g|s[0-2]?|c[0-2])$/.test(a.v || '') && !q.m[c.s]) { q.m[c.s] = a.v; q.x[c.s] = 0 }
+    if (a.t === 'm' && /^(a|g|s[0-2]?|c[0-2]|p[0-2]?)$/.test(a.v || '') && !q.m[c.s]) { q.m[c.s] = a.v; q.x[c.s] = 0 }
     // 相手が 70秒 えらばない時は「たたかう」。3回 つづいたら いなくなった あつかい
     else if (a.t === 'late' && q.m[c.s] && !q.m[o] && now - q.t > 68e3) { q.m[o] = 'a'; if (++q.x[o] >= 3) { await S.delete('o:' + c.g); c.g = null; w.serializeAttachment(c); if (f) f.close(1000, 'late'); return this.mto(w, { t: 'bye' }) } }
     else return;
