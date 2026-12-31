@@ -41,9 +41,49 @@ export class Plaza extends DurableObject {
     if (!old && (await S.list({ prefix: 'd:' })).size >= MAXN) return re({ e: 'invalid_argument' });
     await S.put(k, v); this.tell(a.p, v); await this.touch(); re({ r: 1 });
   }
+
+  // ==== チーム: 名前・町の名前・その日の点。点は「1人 1日 50点まで」で、受けとる側で 上限をかける ====
+  async mem() { const n = Date.now(); let c = 0; for (const [, v] of await this.ctx.storage.list({ prefix: 'd:players/' })) if (n - (+v?.seen || 0) < 14 * DAY) c++; return Math.min(4, c) }
+  async pts(w) { const o = await this.ctx.storage.get('pt:' + w) || {}; let s = 0; for (const k in o) for (const d in o[k]) s += o[k][d]; return s }
+  async team(o) {
+    const S = this.ctx.storage, d = jday(), w = jweek(d), rk = x => this.env.PLAZA.get(this.env.PLAZA.idFromName('rank:' + x)); let t = await S.get('team');
+    if (!await S.get('d:shared/cfg')) return { error: 'gone' }; await this.touch(); const m = await this.mem();
+    if (o.op === 'name') {
+      if (m < 2 && !t) return { error: 'few' }; const n = tname(o.n), c = tname(o.t); if (!n || !c) return { error: 'word' };
+      if (t && t.ch === d && (t.x || 0) >= 3) return { error: 'day' };
+      t = { id: t?.id || crypto.randomUUID().slice(0, 13), n, t: c, ch: d, x: t?.ch === d ? (t.x || 0) + 1 : 1 }; await S.put('team', t); const v = { n, t: c }; await S.put('d:shared/team', v); this.tell('shared/team', v);
+    }
+    if (!t) return { m, w };
+    if (o.op === 'pt' && /^[0-3]$/.test(o.s) && await S.get('d:players/' + o.s)) {
+      const k = 'pt:' + w, a = await S.get(k) || {}, q = a[o.s] ||= {}, p = Math.max(0, Math.min(50, Math.floor(+o.p) || 0)); if (p > (q[d] || 0)) { q[d] = p; await S.put(k, a); await S.delete('pt:' + (w - 3)) }
+    }
+    const p = await this.pts(w), sig = [w, t.n, t.t, m, p].join('|'); if (p && sig !== await S.get('sig')) { await S.put('sig', sig); await rk(w).rset(t.id, { n: t.n, t: t.t, m, p }) }
+    const L = await S.get('cl') || {}, out = { id: t.id, n: t.n, t: t.t, m, p, w };
+    // ごほうび: 先週の順位と、人数。席ごとに 1回だけ
+    if (/^[0-3]$/.test(o.s)) {
+      const lw = w - 1, lk = 'w' + lw + ':' + o.s, lp = await this.pts(lw), mine = Object.values((await S.get('pt:' + lw) || {})[o.s] || {}).some(x => x > 0);
+      let gw = 0, lr = 0; if (lp && mine && !L[lk]) { lr = (await rk(lw).rget(t.id)).me || 0; gw = prize(lr, lp) }
+      const mg = [2, 3, 4].filter(x => m >= x && !L['m' + x + ':' + o.s]), gm = mg.reduce((a, x) => a + MP[x], 0);
+      if (o.op === 'claim') { if (gw) L[lk] = 1; for (const x of mg) L['m' + x + ':' + o.s] = 1; for (const k in L) if (k[0] === 'w' && +k.slice(1).split(':')[0] < w - 5) delete L[k]; await S.put('cl', L); out.got = { gw, gm, lr, mg } } else out.gift = { gw, gm, lr, mg };
+    }
+    return out;
+  }
+  // ---- 全国の順位表: 週ごとに1つ。入るのは チーム名・町の名前・人数・点だけ ----
+  async rall() { if (this.R) return this.R; this.R = new Map(); for (const [k, v] of await this.ctx.storage.list({ prefix: 'r:' })) this.R.set(k.slice(2), v); return this.R }
+  async rset(id, v) { const R = await this.rall(); if (!R.has(id) && R.size >= 5000) return; const o = R.get(id), x = { ...v, rp: o && o.n === v.n && o.t === v.t ? o.rp || 0 : 0 }; R.set(id, x); await this.ctx.storage.put('r:' + id, x); await this.touch() }
+  async rget(id) { const R = await this.rall(), L = [...R].sort((a, b) => b[1].p - a[1].p || (a[0] < b[0] ? -1 : 1)); let k = 0, l = -1; L.forEach((x, i) => { if (x[1].p !== l) { k = i + 1; l = x[1].p } x[2] = k }); const me = L.find(x => x[0] === id); return { n: L.length, me: me?.[2] || 0, L: L.slice(0, 30).map(([i, v, r]) => ({ id: i, r, n: v.rp >= 3 ? '（確認中の名前）' : v.n, t: v.rp >= 3 ? '' : v.t, m: v.m, p: v.p })) } }
+  async rrep(id, who) { const R = await this.rall(), v = R.get(id); if (!v) return; const k = 'rp:' + id + ':' + who; if (await this.ctx.storage.get(k)) return; await this.ctx.storage.put(k, 1); v.rp = (v.rp || 0) + 1; await this.ctx.storage.put('r:' + id, v) }
+
   async webSocketClose(w) { try { w.close() } catch { } }
   async webSocketError() { }
 }
+
+// 日付と週（日本時間・月曜はじまり）
+const jday = (t = Date.now()) => Math.floor((t + 324e5) / DAY), jweek = d => Math.floor((d + 3) / 7), MP = { 2: 30, 3: 50, 4: 100 };
+const prize = (r, p) => p < 10 ? 0 : p >= 100 && r === 1 ? 300 : p >= 100 && r === 2 ? 200 : p >= 100 && r === 3 ? 150 : p >= 100 && r && r <= 10 ? 100 : p >= 100 && r && r <= 50 ? 50 : 20;
+// 全国に見える名前なので、連絡先・リンク・数字の並び・きつい言葉は 通さない
+const NG = /死|殺|ころす|しね|氏ね|自殺|レイプ|強姦|ちんこ|ちんぽ|まんこ|セックス|せっくす|おっぱい|エロ|売春|援交|薬物|大麻|覚醒剤|キチガイ|きちがい|ガイジ|在日|チョン|土人|障害者|ブス|くたばれ|ナチ|ヒトラー|fuck|shit|bitch|nigg|penis|porn|sex|rape|nazi/i;
+const tname = s => { const v = String(s ?? '').normalize('NFKC').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim(), c = v.replace(/[\s・.\-_ー~*]/g, ''); return !v || [...v].length > 10 || !/[\p{L}\p{N}]/u.test(v) || NG.test(v) || NG.test(c) || /\d{5}|@|https?|www|\.(com|jp|net|org|me|io)|line|insta|twitter|discord|丁目|番地|高校|中学|小学|大学/i.test(v) ? '' : v };
 
 const RID = /^[0-9a-f]{32}$/, KEY = /^[0-9a-f]{64}$/, J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 // 同じサイトの画面からだけ使える
@@ -56,6 +96,14 @@ export async function plaza(q, env, u) {
     if (!KEY.test(b.key || '') || (b.rid !== undefined && !RID.test(b.rid))) return J({ error: 'bad' }, 400);
     if (!await at((b.rid ? 'mk:' : 'in:') + h).pass(b.rid ? 12 : 40, b.rid ? 36e5 : 6e5)) return J({ error: 'busy' }, 429);
     return J({ rid: await at('door:' + b.key).door(b.rid) });
+  }
+  if (u.pathname === '/plaza/team' && q.method === 'POST') {
+    let b; try { const t = await q.text(); if (t.length > 600) return J({ error: 'too_large' }, 413); b = JSON.parse(t) } catch { return J({ error: 'bad' }, 400) }
+    if (!await at('tm:' + h).pass(200, 6e5)) return J({ error: 'busy' }, 429); const w = jweek(jday());
+    if (b.op === 'rank') return J({ w, ...await at('rank:' + (b.last ? w - 1 : w)).rget(String(b.id || '')) });
+    if (b.op === 'report') { if (!await at('rp:' + h).pass(10, 864e5)) return J({ error: 'busy' }, 429); await at('rank:' + w).rrep(String(b.id || '').slice(0, 20), h); return J({ ok: 1 }) }
+    if (!RID.test(b.r || '') || !['get', 'name', 'pt', 'claim'].includes(b.op)) return J({ error: 'bad' }, 400);
+    const o = await at('room:' + b.r).team({ op: b.op, s: String(b.s ?? ''), n: b.n, t: b.t, p: b.p }); return J(o, o.error ? 400 : 200);
   }
   if (u.pathname === '/plaza/room' && q.method === 'GET') {
     const r = u.searchParams.get('r') || ''; if (!RID.test(r)) return J({ error: 'bad' }, 400);
